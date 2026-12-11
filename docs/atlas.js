@@ -1,3 +1,4 @@
+import {TimelineMotion, warmMotion} from './timeline-motion.js';
 import {AtlasClient, MIN_YEAR, MAX_YEAR, activeIn, bisect, colorFor, frameYear, historicalYear,
   intervals, isYear, ordinal, packed, stepYear, wrapLongitude} from './data.js';
 import {ERAS, EVENTS, PLACE_PRESETS, SOURCE_TEXT, local, translate} from './content.js';
@@ -23,7 +24,7 @@ const t = key => translate(key, state.lang);
 const localize = values => local(values, state.lang);
 const maps = {};
 let client, catalog, byName, searchIndex = [], loading;
-let playTimer, scrubTimer, prefetchTimer, syncing = false;
+let playTimer, prefetchTimer, syncing = false;
 
 function readPreference(key) {
   try { return localStorage.getItem(`chronoworld-${key}`); }
@@ -149,7 +150,7 @@ function configureMaps() {
 function updateMapState(slot) {
   const box = $(`state-${slot}`);
   const issue = state.errors[slot] || (state.baseError ? 'baseError' : null);
-  box.hidden = !(issue || state.rendering[slot] || !catalog);
+  box.hidden = !(issue || (state.rendering[slot] && state.frame[slot] == null) || !catalog);
   box.classList.toggle('error', Boolean(issue));
   if (box.hidden) return;
   if (issue) {
@@ -167,13 +168,20 @@ function updateMapState(slot) {
 async function requestFrame(slot, force = false) {
   if (!catalog || !maps[slot]) return;
   const frame = frameYear(catalog.changes, state.year[slot]);
-  if (!force && (state.frame[slot] === frame || state.wanted[slot] === frame)) return;
+  if (!force && state.wanted[slot] === frame) return;
+  if (!force && state.frame[slot] === frame) {
+    ++state.revision[slot];
+    state.wanted[slot] = null;
+    state.rendering[slot] = false;
+    state.errors[slot] = null;
+    updateMapState(slot);
+    return;
+  }
   const serial = ++state.revision[slot];
   state.wanted[slot] = frame;
   state.rendering[slot] = true;
   state.errors[slot] = null;
-  state.frame[slot] = null;
-  maps[slot].setFrame([]);
+  // Keep the last painted territory until the requested record is ready.
   updateCaptions();
   updateMapState(slot);
   try {
@@ -517,33 +525,19 @@ function updateTimeline() {
 function setYear(year, slot = 'a', options = {}) {
   if (!isYear(year)) return;
   if (!options.playback) stop();
+  if (slot === 'a') cancelPreview();
   if (state.year[slot] !== year && ['overlap', 'unknown', 'event'].includes(state.panel?.kind) && state.panel.slot === slot) state.panel = null;
   state.year[slot] = year;
   const [first, last] = timeBounds();
   if (slot === 'a' && (year < first || year > last)) state.nearCenter = year;
-  if (slot === 'a' && !options.scrubbing) $('year-a').value = Math.abs(year);
+  if (slot === 'a') $('year-a').value = Math.abs(year);
   if (slot === 'b') $('year-b').value = Math.abs(year);
   if (slot === 'a') {
     const url = new URL(location.href);
     url.searchParams.set('year', year);
     history.replaceState(null, '', url);
   }
-  if (options.scrubbing) {
-    if (catalog && state.frame[slot] !== frameYear(catalog.changes, year)) {
-      ++state.revision[slot];
-      state.wanted[slot] = null;
-      state.rendering[slot] = true;
-      state.errors[slot] = null;
-      state.frame[slot] = null;
-      if (maps[slot]?.frame.length) maps[slot].setFrame([]);
-      updateMapState(slot);
-    }
-    clearTimeout(scrubTimer);
-    scrubTimer = setTimeout(() => requestFrame(slot), 140);
-  } else {
-    clearTimeout(scrubTimer);
-    requestFrame(slot);
-  }
+  requestFrame(slot);
   updateTimeline();
   updateCaptions();
   configureMaps();
@@ -705,6 +699,7 @@ async function loadCatalog() {
     [catalog, state.names] = await Promise.all([packed('./data/catalog.bin'), packed('./data/names.bin?v=2')]);
     byName = new Map(catalog.entities.map((e, index) => [e[1], index]));
     reindex();
+    prepareMotion();
     if (!compact.matches && !state.panel && state.mode === 'world' && state.year.a === 117) {
       const id = byName.get('Roman Empire');
       if (id != null) state.panel = {kind: 'entity', entity: id, slot: 'a'};
@@ -799,10 +794,107 @@ $('next-year').onclick = () => setYear(stepYear(state.year.a, 1));
 $('prev-change').onclick = () => stepChange(-1);
 $('next-change').onclick = () => stepChange(1);
 $('play').onclick = togglePlay;
-$('scrub').oninput = event => setYear(historicalYear(+event.target.value), 'a', {scrubbing: true});
-$('scrub').onchange = () => {
-  clearTimeout(scrubTimer);
-  requestFrame('a');
+const scrub = $('scrub');
+let motion, activeDrag = false, targetPosition = null, paintedPosition = null, motionTick = 0, settleRevision = 0;
+
+function prepareMotion() {
+  if (!catalog || !maps.a || motion) return;
+  warmMotion().then(shapes => {
+    motion ??= new TimelineMotion(maps.a, catalog, shapes, color, name);
+    if (activeDrag) schedulePreview();
+  }).catch(error => console.warn('Timeline preview unavailable', error));
+}
+
+function cancelPreview() {
+  ++settleRevision;
+  cancelAnimationFrame(motionTick);
+  motionTick = 0;
+  activeDrag = false;
+  paintedPosition = targetPosition = null;
+  motion?.hide();
+}
+
+function schedulePreview() {
+  if (!motionTick) motionTick = requestAnimationFrame(paintPreview);
+}
+
+function paintPreview() {
+  motionTick = 0;
+  if (!activeDrag || targetPosition == null) return;
+  const delta = targetPosition - (paintedPosition ?? targetPosition);
+  paintedPosition = paintedPosition == null || Math.abs(delta) > 20 || Math.abs(delta) < .04
+    ? targetPosition : paintedPosition + delta * .55;
+  const year = historicalYear(Math.round(paintedPosition));
+  $('year-a').value = Math.abs(year);
+  $('era-a').value = year < 0 ? '-1' : '1';
+  $('caption-a').textContent = labelYear(year);
+  scrub.setAttribute('aria-valuetext', labelYear(year));
+  scrub.style.setProperty('--scrub-location', ((targetPosition - Number(scrub.min)) / (Number(scrub.max) - Number(scrub.min)) * 100) + '%');
+  if (motion) {
+    motion.draw(paintedPosition);
+    $('state-a').hidden = true;
+    $('count-a').textContent = t('motionPreview');
+  } else {
+    $('count-a').textContent = t('loading');
+  }
+  if (paintedPosition !== targetPosition) schedulePreview();
+}
+
+function beginPreview() {
+  if (!catalog || activeDrag) return;
+  stop();
+  ++settleRevision;
+  ++state.revision.a;
+  state.wanted.a = null;
+  state.rendering.a = false;
+  activeDrag = true;
+  paintedPosition = ordinal(state.year.a);
+  targetPosition = Number(scrub.value);
+  prepareMotion();
+}
+
+async function finishPreview() {
+  if (!activeDrag) return;
+  const value = Number(scrub.value);
+  activeDrag = false;
+  cancelAnimationFrame(motionTick);
+  motionTick = 0;
+  const year = historicalYear(Math.round(value));
+  const version = ++settleRevision;
+  state.year.a = year;
+  if (['overlap','unknown','event'].includes(state.panel?.kind) && state.panel.slot === 'a') state.panel = null;
+  const url = new URL(location.href);
+  url.searchParams.set('year',year);
+  history.replaceState(null,'',url);
+  updateTimeline();
+  configureMaps();
+  renderPanel();
+  await requestFrame('a');
+  if (version === settleRevision) {
+    motion?.hide();
+    paintedPosition = targetPosition = null;
+    updateCaptions();
+    updateMapState('a');
+  }
+}
+
+scrub.onpointerdown = beginPreview;
+scrub.oninput = () => {
+  beginPreview();
+  targetPosition = Number(scrub.value);
+  schedulePreview();
+};
+scrub.onchange = finishPreview;
+scrub.onpointerup = finishPreview;
+scrub.onpointercancel = finishPreview;
+scrub.onblur = finishPreview;
+scrub.onkeydown = event => {
+  const steps = {ArrowLeft:-1, ArrowDown:-1, ArrowRight:1, ArrowUp:1, PageDown:-10, PageUp:10};
+  if (!(event.key in steps) && !['Home','End'].includes(event.key)) return;
+  event.preventDefault();
+  const value = event.key === 'Home' ? Number(scrub.min) : event.key === 'End' ? Number(scrub.max)
+    : Math.max(Number(scrub.min), Math.min(Number(scrub.max), ordinal(state.year.a) + steps[event.key]));
+  setYear(historicalYear(value));
 };
 $('speed').onchange = event => { state.speed = Number(event.target.value); schedulePlay(); };
 $('scale').onchange = event => {

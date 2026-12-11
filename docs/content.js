@@ -1,4 +1,5 @@
 const copy = {
+  motionPreview: ['疆界變化示意', 'Interpolated boundaries'],
   modeLabel: ['瀏覽模式', 'Mode'], areaUnit: ['平方公里', 'km²'],
   wikipedia: ['維基百科（英文）', 'Wikipedia'], wikidata: ['維基數據', 'Wikidata'],
   subtitle: ['世界歷史觀測站', 'Historical World Observer'],
@@ -98,8 +99,8 @@ export const SOURCE_TEXT = [
       'Boundaries and record intervals are from Cliopatria, Seshat Global History Databank (Bennett et al., 2025). The original version’s inclusive intervals and overlapping records are retained. The underlying atlases vary by location and period in coverage, resolution and sampling density.'],
     links: [[['資料版本', 'Release'], 'https://github.com/Seshat-Global-History-Databank/cliopatria/releases/tag/v0.2.2'], ['Scientific Data', 'https://doi.org/10.1038/s41597-025-04516-9'], ['CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/']]},
   {title: ['幾何與歷史紀年', 'Geometry and chronology'],
-    body: ['疆界以保留拓撲的方式簡化至約 0.035°，並修復原始資料中 15 筆無效幾何。面積取自原始資料。時間以公元前 1 年直接接公元 1 年。原始資料內五筆結束於 0 年的記錄在網站上顯示至公元前 1 年。任一年顯示包含該年的疆界記錄，直至資料變化點才換圖。',
-      'Boundaries were simplified with topology preservation at about 0.035° and 15 invalid input geometries were repaired. Areas come from the source. The interface steps from 1 BCE to 1 CE. Five source records ending in year 0 display through 1 BCE. Each year shows the applicable records; frames update at data change years.']},
+    body: ['疆界以保留拓撲的方式簡化至約 0.035°，並修復原始資料中 15 筆無效幾何。面積取自原始資料。時間以公元前 1 年直接接公元 1 年。原始資料內五筆結束於 0 年的記錄在網站上顯示至公元前 1 年。任一年顯示包含該年的疆界記錄，拖動時間軸時，畫面會在相鄰記錄之間推算疆界變化；放開後顯示所選年份的史料記錄。',
+      'Boundaries were simplified with topology preservation at about 0.035° and 15 invalid input geometries were repaired. Areas come from the source. The interface steps from 1 BCE to 1 CE. Five source records ending in year 0 display through 1 BCE. Each year shows the applicable records; dragging previews an interpolation between records, and releasing the slider restores the recorded boundaries for the selected year.']},
   {title: ['覆蓋、重疊與資料截面', 'Coverage, overlaps and data frames'],
     body: ['中性底色表示該地沒有適用的疆界記錄。虛線表示來源的 RELATION 分類或 MemberOf 欄位。重疊可點選全部實體，線條或顏色不代表爭議、主權或直接統治。地區結果以簡化後的多邊形判定。',
       'Neutral land has no applicable boundary record. Dashed lines mark the source RELATION classification or MemberOf field. You can inspect every overlapping record. Line styles and colors do not imply disputes, sovereignty, or direct rule. Location results use the generalized polygons.']},

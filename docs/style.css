@@ -323,3 +323,6 @@ dialog::backdrop { background: #02080db0; }
 }
 @media (max-width: 380px) { .brand small { display: none; } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+.motion-canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
+.motion-active :is(.leaflet-territory-pane, .leaflet-focus-pane, .leaflet-polityLabels-pane, .leaflet-tooltip-pane, .leaflet-annotation-pane) { visibility: hidden; }
