@@ -46,7 +46,7 @@
       <img src="./mark.svg" width="38" height="38" alt="">
       <span><strong>ChronoWorld</strong><small data-i18n="subtitle">世界歷史觀測站</small></span>
     </a>
-    <nav class="mode-control" aria-label="Mode">
+    <nav class="mode-control" aria-label="瀏覽模式">
       <button type="button" data-mode="world" aria-pressed="true"><svg><use href="#i-globe"/></svg><span data-i18n="world">世界</span></button>
       <button type="button" data-mode="location" aria-pressed="false"><svg><use href="#i-pin"/></svg><span data-i18n="location">地區</span></button>
       <button type="button" data-mode="compare" aria-pressed="false"><svg><use href="#i-compare"/></svg><span data-i18n="compare">比較</span></button>
@@ -93,7 +93,7 @@
           <div class="map" id="map-a" aria-label="歷史疆界"></div>
           <div class="map-caption">
             <svg><use href="#i-globe"/></svg>
-            <div><strong id="caption-a">117 CE</strong><small id="count-a" aria-live="polite"></small></div>
+            <div><strong id="caption-a">公元117年</strong><small id="count-a" aria-live="polite"></small></div>
           </div>
           <div id="state-a" class="map-state" role="status"><span class="spinner"></span><span data-i18n="loading">載入歷史疆界</span></div>
         </section>
@@ -101,7 +101,7 @@
           <div class="map" id="map-b" aria-label="比較地圖"></div>
           <div class="map-caption">
             <svg><use href="#i-compare"/></svg>
-            <div><strong id="caption-b">750 CE</strong><small id="count-b" aria-live="polite"></small></div>
+            <div><strong id="caption-b">公元750年</strong><small id="count-b" aria-live="polite"></small></div>
           </div>
           <div id="state-b" class="map-state" role="status" hidden></div>
         </section>
@@ -141,14 +141,14 @@
         <label class="year-caption" for="year-a" data-i18n="currentYear">探索年份</label>
         <form class="year-form" id="year-form-a">
           <input id="year-a" aria-label="年份" type="text" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" value="117" required>
-          <select id="era-a" aria-label="紀年"><option value="1">CE</option><option value="-1">BCE</option></select>
+          <select id="era-a" aria-label="紀年"><option value="1">公元</option><option value="-1">公元前</option></select>
         </form>
       </div>
       <div class="year-block compare-year" id="compare-year" hidden>
         <label class="year-caption" for="year-b" data-i18n="comparisonYear">比較年份</label>
         <form class="year-form" id="year-form-b">
           <input id="year-b" aria-label="比較年份" type="text" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" value="750" required>
-          <select id="era-b" aria-label="紀年"><option value="1">CE</option><option value="-1">BCE</option></select>
+          <select id="era-b" aria-label="紀年"><option value="1">公元</option><option value="-1">公元前</option></select>
         </form>
       </div>
       <div class="transport">

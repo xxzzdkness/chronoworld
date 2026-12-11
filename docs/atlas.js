@@ -4,6 +4,8 @@ import {ERAS, EVENTS, PLACE_PRESETS, SOURCE_TEXT, local, translate} from './cont
 import {AtlasMap, icon} from './map.js';
 import {button, comparisonPanel, dot, el, entityPanel, eventPanel, link, locationPanel, overlapPanel} from './panels.js';
 
+import {polityNames} from './polity-names.js';
+
 const $ = id => document.getElementById(id);
 const compact = matchMedia('(max-width: 900px)');
 const params = new URL(location.href).searchParams;
@@ -33,7 +35,9 @@ function preference(key, value) {
   catch { /* Preferences stay in memory when storage is unavailable. */ }
 }
 
-const labelYear = year => `${Math.abs(year)} ${year < 0 ? 'BCE' : 'CE'}`;
+const labelYear = year => state.lang === 'zh'
+  ? `公元${year < 0 ? '前' : ''}${Math.abs(year)}年`
+  : `${Math.abs(year)} ${year < 0 ? 'BCE' : 'CE'}`;
 const range = (from, to) => from === to ? labelYear(from) : `${labelYear(from)} – ${labelYear(to)}`;
 const number = (value, short = false) => new Intl.NumberFormat(state.lang === 'en' ? 'en-CA' : 'zh-Hant', {
   maximumFractionDigits: short ? 1 : value < 10 ? 2 : 0, notation: short ? 'compact' : 'standard'
@@ -65,7 +69,7 @@ function reindex() {
     const title = normalized(entity[1]);
     const primary = qids.find(qid => state.names[qid][0] && state.names[qid][1].some(alias => normalized(alias) === title))
       || qids.find(qid => state.names[qid][0] && qidUsers.get(qid).size === 1);
-    entity.zh = state.names[primary]?.[0];
+    entity.zh = polityNames[entity[1]] || state.names[primary]?.[0];
     const names = [...new Set([entity[1], entity.zh, ...rows.map(r => r[5]), ...qids.flatMap(qid => state.names[qid][1])].filter(Boolean))];
     const coverage = intervals(rows.map(r => [r[1], r[2]]));
     return {id: i, origin: normalized(entity[1]), names: names.map(normalized), coverage};
@@ -605,6 +609,7 @@ function applyLanguage() {
   $('map-b').setAttribute('aria-label', t('compare'));
   $('language-toggle').textContent = state.lang === 'en' ? '中文' : 'EN';
   $('language-toggle').setAttribute('aria-label', state.lang === 'en' ? '繁體中文' : 'English');
+  document.querySelector('.mode-control').setAttribute('aria-label', t('modeLabel'));
   buildSidebar();
   renderSearch();
   if ($('about').open) renderAbout();
@@ -636,7 +641,7 @@ function renderAbout() {
     nodes.push(el('p', '', localize(source.body)));
     if (source.links) {
       const buttons = el('p');
-      for (const [label, href] of source.links) buttons.append(link(label, href));
+      for (const [label, href] of source.links) buttons.append(link(Array.isArray(label) ? localize(label) : label, href));
       nodes.push(buttons);
     }
   }
@@ -697,7 +702,7 @@ async function loadCatalog() {
   updateMapState('a');
   try {
     client = new AtlasClient();
-    catalog = await packed('./data/catalog.bin');
+    [catalog, state.names] = await Promise.all([packed('./data/catalog.bin'), packed('./data/names.bin?v=2')]);
     byName = new Map(catalog.entities.map((e, index) => [e[1], index]));
     reindex();
     if (!compact.matches && !state.panel && state.mode === 'world' && state.year.a === 117) {
@@ -817,12 +822,6 @@ setupMap('a');
 refresh();
 loadBase();
 loadCatalog();
-packed('./data/names.bin').then(data => {
-  state.names = data;
-  reindex();
-  renderSearch();
-  refresh();
-}).catch(error => console.warn('Polity name translations unavailable', error));
 packed('./data/places.bin').then(data => {
   state.places = data;
   renderSearch();

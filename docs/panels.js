@@ -69,14 +69,14 @@ function areaPlot(records, year, ctx) {
   for (const area of [0, maximum / 2, maximum]) {
     plot.append(svgNode('line', {class: 'axis', x1: padding, y1: y(area), x2: width - padding, y2: y(area)}));
   }
-  plot.append(svgNode('text', {x: padding, y: 16}, `${formatNumber(maximum, true)} km²`));
+  plot.append(svgNode('text', {x: padding, y: 16}, `${formatNumber(maximum, true)} ${t('areaUnit')}`));
   plot.append(svgNode('text', {x: padding, y: height - 7}, labelYear(start)));
   if (start !== end) plot.append(svgNode('text', {x: width - padding, y: height - 7, 'text-anchor': 'end'}, labelYear(end)));
   let previous;
   for (const r of sorted) {
     const line = svgNode('line', {class: 'series', x1: x(r[1]), x2: Math.max(x(r[1]) + 1, x(r[2])),
       y1: y(r[3]), y2: y(r[3])});
-    line.append(svgNode('title', {}, `${labelYear(r[1])} – ${labelYear(r[2])} · ${formatNumber(r[3])} km²`));
+    line.append(svgNode('title', {}, `${labelYear(r[1])} – ${labelYear(r[2])} · ${formatNumber(r[3])} ${t('areaUnit')}`));
     plot.append(line);
     if (previous && stepYear(previous[2], 1) === r[1] && previous[2] < r[1]) {
       plot.append(svgNode('line', {class: 'series', x1: x(previous[2]), x2: x(r[1]),
@@ -106,7 +106,6 @@ export function entityPanel(ctx, panel) {
   const title = el('h2', 'detail-title');
   title.append(dot(color(panel.entity)), document.createTextNode(name(panel.entity)));
   const nodes = [title];
-  if (name(panel.entity) !== entity[1]) nodes.push(el('p', 'detail-subtitle', entity[1]));
   const actions = el('div', 'detail-actions');
   if (r) actions.append(button(t('locate'), () => ctx.focus(panel), 'action-btn', 'target'));
   else actions.append(button(t('jumpRecord'), () => ctx.jumpToEntity(panel.entity, true, panel.slot), 'action-btn', 'calendar'));
@@ -119,7 +118,7 @@ export function entityPanel(ctx, panel) {
   dl.append(row(t('type'), t(entity[2] === 'RELATION' ? 'relation' : 'polity')),
     row(t('currentYear'), labelYear(year)));
   if (r) {
-    dl.append(row(t('recordSpan'), range(r[1], r[2])), row(t('area'), `${formatNumber(r[3])} km²`));
+    dl.append(row(t('recordSpan'), range(r[1], r[2])), row(t('area'), `${formatNumber(r[3])} ${t('areaUnit')}`));
   }
   const coverage = intervals(records.map(record => [record[1], record[2]]));
   const coverageText = coverage.length > 1
@@ -132,7 +131,7 @@ export function entityPanel(ctx, panel) {
     const options = el('div');
     for (const item of valid) {
       const index = catalog.records.indexOf(item);
-      options.append(button(`${range(item[1], item[2])} · ${formatNumber(item[3])} km²`,
+      options.append(button(`${range(item[1], item[2])} · ${formatNumber(item[3])} ${t('areaUnit')}`,
         () => ctx.select(panel.entity, index, panel.slot), 'record-row' + (item === r ? ' active-record' : '')));
     }
     nodes.push(section(t('overlap'), options));
@@ -156,7 +155,7 @@ export function entityPanel(ctx, panel) {
     }
     nodes.push(section(t('related'), relation));
   }
-  const aliases = getAliases(reference).filter(value => value !== name(panel.entity) && value !== entity[1]);
+  const aliases = [...new Set([entity[1], ...getAliases(reference)])].filter(value => value !== name(panel.entity));
   if (aliases.length) {
     const details = el('details', 'detail-section');
     details.append(el('summary', 'subheading', t('aliasesSource')), el('p', '', aliases.join(' · ')));
@@ -164,8 +163,8 @@ export function entityPanel(ctx, panel) {
   }
   const links = el('div', 'source-links');
   links.append(link('Cliopatria v0.2.2', 'https://github.com/Seshat-Global-History-Databank/cliopatria/releases/tag/v0.2.2', 'action-btn'));
-  if (reference?.[5]) links.append(link('Wikipedia', 'https://en.wikipedia.org/wiki/' + encodeURIComponent(reference[5].replaceAll(' ', '_')), 'action-btn'));
-  if (/^Q\d+$/.test(reference?.[6])) links.append(link('Wikidata', 'https://www.wikidata.org/wiki/' + reference[6], 'action-btn'));
+  if (reference?.[5]) links.append(link(t('wikipedia'), 'https://en.wikipedia.org/wiki/' + encodeURIComponent(reference[5].replaceAll(' ', '_')), 'action-btn'));
+  if (/^Q\d+$/.test(reference?.[6])) links.append(link(t('wikidata'), 'https://www.wikidata.org/wiki/' + reference[6], 'action-btn'));
   if (reference?.[7]) links.append(link('Seshat', 'https://seshat-db.com/core/polity/' + encodeURIComponent(reference[7]), 'action-btn'));
   nodes.push(section(t('sourceLabel'), links));
   nodes.push(section(t('dataNotes'), el('p', '', t('coverageNote'))));
