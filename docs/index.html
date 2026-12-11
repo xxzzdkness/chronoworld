@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101619">
+  <meta name="description" content="以真實歷史疆界、地區查詢和時間軸探索公元前 3400 年至公元 2024 年的世界。">
+  <title>ChronoWorld · 互動世界歷史地圖</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./vendor/leaflet.css">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./vendor/leaflet.js" defer></script>
+  <script src="./atlas.js" type="module"></script>
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a16 16 0 0 1 0 18 16 16 0 0 1 0-18ZM5 7h14M5 17h14"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3Zm6-3v15m6-12v15"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M7 9v6m10-6v6"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 15a8.4 8.4 0 0 1-11.6-11.5A8.8 8.8 0 1 0 20.5 15Z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></symbol>
+    <symbol id="i-track" viewBox="0 0 24 24"><path d="M7 20V4l12-1-3.5 5.5L19 14 7 15m0 5H4"/></symbol>
+    <symbol id="i-prev-change" viewBox="0 0 24 24"><path d="M6 6v12m11-10-6 4 6 4Z"/></symbol>
+    <symbol id="i-next-change" viewBox="0 0 24 24"><path d="M18 6v12M7 8l6 4-6 4Z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m9 6 10 6-10 6Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12m6-12v12" stroke-width="3"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9m6 0v6H5V7h6"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-12 5h2m4 0h2"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m16 8-2 6-6 2 2-6Z"/></symbol>
+  </svg>
+  <header class="topbar">
+    <button type="button" class="icon-btn sidebar-toggle" id="sidebar-toggle" data-tip="exploration" aria-controls="sidebar"><svg><use href="#i-menu"/></svg></button>
+    <a class="brand" href="./" aria-label="ChronoWorld">
+      <img src="./mark.svg" width="38" height="38" alt="">
+      <span><strong>ChronoWorld</strong><small data-i18n="subtitle">世界歷史觀測站</small></span>
+    </a>
+    <nav class="mode-control" aria-label="Mode">
+      <button type="button" data-mode="world" aria-pressed="true"><svg><use href="#i-globe"/></svg><span data-i18n="world">世界</span></button>
+      <button type="button" data-mode="location" aria-pressed="false"><svg><use href="#i-pin"/></svg><span data-i18n="location">地區</span></button>
+      <button type="button" data-mode="compare" aria-pressed="false"><svg><use href="#i-compare"/></svg><span data-i18n="compare">比較</span></button>
+    </nav>
+    <div class="top-actions">
+      <button type="button" class="icon-btn" id="layers-toggle" data-tip="layers" aria-controls="layer-pop"><svg><use href="#i-layers"/></svg></button>
+      <button type="button" class="icon-btn" id="theme-toggle" data-tip="theme"><svg><use href="#i-sun"/></svg></button>
+      <button type="button" class="text-btn language" id="language-toggle" aria-label="English">EN</button>
+      <button type="button" class="icon-btn about-button" id="about-open" data-tip="sources"><svg><use href="#i-info"/></svg></button>
+    </div>
+  </header>
+
+  <main id="workspace">
+    <aside class="left-panel" id="sidebar">
+      <div class="sidebar-body">
+        <div class="section-head"><h2 data-i18n="exploration">探索</h2><button type="button" class="icon-btn mobile-only" id="sidebar-close" data-tip="close"><svg><use href="#i-close"/></svg></button></div>
+        <label class="search-field">
+          <svg><use href="#i-search"/></svg>
+          <input type="search" id="search" autocomplete="off" data-placeholder="searchHint" aria-controls="search-results">
+          <kbd>/</kbd>
+        </label>
+        <div id="search-results" class="search-results" hidden></div>
+        <section id="era-section">
+          <h3 data-i18n="eras">歷史時期</h3>
+          <div class="era-list" id="era-list"></div>
+        </section>
+        <section id="place-section">
+          <h3 data-i18n="places">地區歷史</h3>
+          <div class="place-list" id="place-list"></div>
+        </section>
+      </div>
+      <section class="legend">
+        <h3 data-i18n="legend">圖例</h3>
+        <div><i class="swatch known"></i><span data-i18n="known">已記錄的疆界</span></div>
+        <div><i class="swatch association"></i><span data-i18n="association">關係或複合政權</span></div>
+        <div><i class="swatch unknown"></i><span data-i18n="unknown">未記錄／資料不足</span></div>
+        <button type="button" class="link-button" id="legend-source" data-i18n="sourcesShort">資料來源與授權</button>
+      </section>
+    </aside>
+
+    <div class="map-workspace" id="map-workspace">
+      <div class="map-grid" id="map-grid">
+        <section class="map-mount" id="mount-a">
+          <div class="map" id="map-a" aria-label="歷史疆界"></div>
+          <div class="map-caption">
+            <svg><use href="#i-globe"/></svg>
+            <div><strong id="caption-a">117 CE</strong><small id="count-a" aria-live="polite"></small></div>
+          </div>
+          <div id="state-a" class="map-state" role="status"><span class="spinner"></span><span data-i18n="loading">載入歷史疆界</span></div>
+        </section>
+        <section class="map-mount" id="mount-b" hidden>
+          <div class="map" id="map-b" aria-label="比較地圖"></div>
+          <div class="map-caption">
+            <svg><use href="#i-compare"/></svg>
+            <div><strong id="caption-b">750 CE</strong><small id="count-b" aria-live="polite"></small></div>
+          </div>
+          <div id="state-b" class="map-state" role="status" hidden></div>
+        </section>
+      </div>
+      <div class="map-controls">
+        <div class="control-stack">
+          <button type="button" class="icon-btn" id="zoom-in" data-tip="zoomIn"><svg><use href="#i-plus"/></svg></button>
+          <button type="button" class="icon-btn" id="zoom-out" data-tip="zoomOut"><svg><use href="#i-minus"/></svg></button>
+        </div>
+        <div class="control-stack">
+          <button type="button" class="icon-btn" id="reset-view" data-tip="globalView"><svg><use href="#i-globe"/></svg></button>
+          <button type="button" class="icon-btn" id="fullscreen" data-tip="fullscreen"><svg><use href="#i-expand"/></svg></button>
+        </div>
+      </div>
+      <div class="map-hint" id="map-hint" hidden><svg><use href="#i-target"/></svg><span data-i18n="pointHint">在地圖上選取任意位置</span></div>
+      <div class="map-track" id="map-track" hidden></div>
+      <div class="map-footer"><span id="coordinate">—</span><button type="button" class="link-button" id="map-source">Cliopatria · Natural Earth</button></div>
+      <div class="layer-pop" id="layer-pop" hidden>
+        <div class="section-head"><h2 data-i18n="layers">圖層</h2><button type="button" class="icon-btn" id="layers-close" data-tip="close"><svg><use href="#i-close"/></svg></button></div>
+        <label><span data-i18n="polityLabels">政權名稱</span><input type="checkbox" id="layer-labels" checked></label>
+        <label><span data-i18n="terrain">地形陰影</span><input type="checkbox" id="layer-relief" checked></label>
+        <label><span data-i18n="rivers">河流與湖泊</span><input type="checkbox" id="layer-rivers" checked></label>
+        <label><span data-i18n="modernBorders">現代邊界</span><input type="checkbox" id="layer-modern"></label>
+        <label><span data-i18n="events">歷史事件</span><input type="checkbox" id="layer-events" checked></label>
+      </div>
+    </div>
+
+    <aside class="right-panel" id="details" hidden>
+      <div class="details-bar"><span id="details-kicker"></span><button type="button" class="icon-btn" id="details-close" data-tip="close"><svg><use href="#i-close"/></svg></button></div>
+      <div class="details-body" id="details-body"></div>
+    </aside>
+  </main>
+
+  <footer class="timeline" id="timeline">
+    <div class="timeline-top">
+      <div class="year-block">
+        <label class="year-caption" for="year-a" data-i18n="currentYear">探索年份</label>
+        <form class="year-form" id="year-form-a">
+          <input id="year-a" aria-label="年份" type="text" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" value="117" required>
+          <select id="era-a" aria-label="紀年"><option value="1">CE</option><option value="-1">BCE</option></select>
+        </form>
+      </div>
+      <div class="year-block compare-year" id="compare-year" hidden>
+        <label class="year-caption" for="year-b" data-i18n="comparisonYear">比較年份</label>
+        <form class="year-form" id="year-form-b">
+          <input id="year-b" aria-label="比較年份" type="text" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" value="750" required>
+          <select id="era-b" aria-label="紀年"><option value="1">CE</option><option value="-1">BCE</option></select>
+        </form>
+      </div>
+      <div class="transport">
+        <button type="button" class="icon-btn" id="prev-change" data-tip="prevChange"><svg><use href="#i-prev-change"/></svg></button>
+        <button type="button" class="icon-btn prev" id="prev-year" data-tip="prevYear"><svg><use href="#i-chevron"/></svg></button>
+        <button type="button" class="icon-btn play" id="play" data-tip="play"><svg><use href="#i-play"/></svg></button>
+        <button type="button" class="icon-btn" id="next-year" data-tip="nextYear"><svg><use href="#i-chevron"/></svg></button>
+        <button type="button" class="icon-btn" id="next-change" data-tip="nextChange"><svg><use href="#i-next-change"/></svg></button>
+      </div>
+      <div class="time-options">
+        <select id="speed" data-tip="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        <select id="scale" data-tip="scale"><option value="all" data-i18n="allTime">完整時間</option><option value="near" data-i18n="shortTime">百年視圖</option></select>
+      </div>
+    </div>
+    <div class="timeline-track">
+      <div class="track-eras" id="track-eras"></div>
+      <div class="timeline-events" id="timeline-events"></div>
+      <input type="range" id="scrub" min="0" max="5423" value="3516" data-tip="scrub">
+      <div class="timeline-ticks" id="timeline-ticks"></div>
+    </div>
+  </footer>
+
+  <dialog id="about">
+    <div class="dialog-heading"><h2 data-i18n="sourcesShort">資料來源與授權</h2><button type="button" class="icon-btn" id="about-close" data-tip="close"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body" id="about-body"></div>
+  </dialog>
+  <noscript>ChronoWorld requires JavaScript to render and query the historical map.</noscript>
+</body>
+</html>

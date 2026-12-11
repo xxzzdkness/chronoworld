@@ -1,0 +1,829 @@
+import {AtlasClient, MIN_YEAR, MAX_YEAR, activeIn, bisect, colorFor, frameYear, historicalYear,
+  intervals, isYear, ordinal, packed, stepYear, wrapLongitude} from './data.js';
+import {ERAS, EVENTS, PLACE_PRESETS, SOURCE_TEXT, local, translate} from './content.js';
+import {AtlasMap, icon} from './map.js';
+import {button, comparisonPanel, dot, el, entityPanel, eventPanel, link, locationPanel, overlapPanel} from './panels.js';
+
+const $ = id => document.getElementById(id);
+const compact = matchMedia('(max-width: 900px)');
+const params = new URL(location.href).searchParams;
+const initialYear = Number(params.get('year'));
+const state = {
+  lang: readPreference('language') === 'en' ? 'en' : 'zh', theme: readPreference('theme') || 'dark',
+  mode: 'world', year: {a: isYear(initialYear) ? initialYear : 117, b: 750},
+  frame: {}, wanted: {}, rendering: {}, revision: {a: 0, b: 0}, errors: {},
+  panel: null, track: null, point: null, pointResults: null, pointLimit: 36, pointRevision: 0,
+  layers: {labels: true, relief: true, rivers: true, modern: false, events: true},
+  playing: false, speed: 1, scale: 'all', nearCenter: 117,
+  search: '', names: {}, places: [], base: null, baseError: false
+};
+const t = key => translate(key, state.lang);
+const localize = values => local(values, state.lang);
+const maps = {};
+let client, catalog, byName, searchIndex = [], loading;
+let playTimer, scrubTimer, prefetchTimer, syncing = false;
+
+function readPreference(key) {
+  try { return localStorage.getItem(`chronoworld-${key}`); }
+  catch { return null; }
+}
+
+function preference(key, value) {
+  try { localStorage.setItem(`chronoworld-${key}`, value); }
+  catch { /* Preferences stay in memory when storage is unavailable. */ }
+}
+
+const labelYear = year => `${Math.abs(year)} ${year < 0 ? 'BCE' : 'CE'}`;
+const range = (from, to) => from === to ? labelYear(from) : `${labelYear(from)} – ${labelYear(to)}`;
+const number = (value, short = false) => new Intl.NumberFormat(state.lang === 'en' ? 'en-CA' : 'zh-Hant', {
+  maximumFractionDigits: short ? 1 : value < 10 ? 2 : 0, notation: short ? 'compact' : 'standard'
+}).format(value);
+const coordinates = ([x, y]) => `${Math.abs(y).toFixed(4)}°${y < 0 ? 'S' : 'N'}  ${Math.abs(x).toFixed(4)}°${x < 0 ? 'W' : 'E'}`;
+const color = entity => colorFor(catalog.entities[entity][0]);
+const getAliases = record => state.names[record?.[6]]?.[1] || [];
+const normalized = value => value.normalize('NFKD').toLocaleLowerCase().replace(/\p{M}/gu, '').trim();
+
+function name(id) {
+  if (!catalog) return '';
+  const entity = catalog.entities[id];
+  return (state.lang === 'zh' && entity.zh) || entity[1];
+}
+
+function reindex() {
+  if (!catalog) return;
+  const qidUsers = new Map();
+  for (const [i, entity] of catalog.entities.entries()) {
+    for (const id of entity[3]) {
+      const qid = catalog.records[id][6];
+      if (!qidUsers.has(qid)) qidUsers.set(qid, new Set());
+      qidUsers.get(qid).add(i);
+    }
+  }
+  searchIndex = catalog.entities.map((entity, i) => {
+    const rows = entity[3].map(id => catalog.records[id]);
+    const qids = [...new Set(rows.map(r => r[6]))].filter(qid => state.names[qid]);
+    const title = normalized(entity[1]);
+    const primary = qids.find(qid => state.names[qid][0] && state.names[qid][1].some(alias => normalized(alias) === title))
+      || qids.find(qid => state.names[qid][0] && qidUsers.get(qid).size === 1);
+    entity.zh = state.names[primary]?.[0];
+    const names = [...new Set([entity[1], entity.zh, ...rows.map(r => r[5]), ...qids.flatMap(qid => state.names[qid][1])].filter(Boolean))];
+    const coverage = intervals(rows.map(r => [r[1], r[2]]));
+    return {id: i, origin: normalized(entity[1]), names: names.map(normalized), coverage};
+  });
+}
+
+function setupMap(slot) {
+  try {
+    const map = new AtlasMap(`map-${slot}`, {
+      name,
+      coord: point => { $('coordinate').textContent = point ? coordinates([wrapLongitude(point.lng), point.lat]) : '—'; },
+      click: point => onMapPoint(point, slot),
+      move: () => syncView(slot),
+      eventName: event => localize(event.title),
+      event: event => showEvent(event, slot)
+    });
+    maps[slot] = map;
+    if (state.base) map.setBase(state.base);
+    configureMaps();
+  } catch (error) {
+    console.error(error);
+    state.errors[slot] = 'loadError';
+    updateMapState(slot);
+  }
+}
+
+function onMapPoint(latLng, slot) {
+  if (!catalog) return;
+  const xy = [wrapLongitude(latLng.lng), latLng.lat];
+  if (state.mode === 'location') {
+    queryPoint(xy);
+    return;
+  }
+  if (!maps[slot] || state.rendering[slot] || !state.frame[slot]) return;
+  const hits = maps[slot].pick(latLng);
+  if (hits.length > 1) {
+    showPanel({kind: 'overlap', slot, ids: hits.map(item => item.id), xy});
+  } else if (hits.length === 1) {
+    showEntity(hits[0].entity, hits[0].id, slot);
+  } else {
+    showPanel({kind: 'unknown', slot, xy});
+  }
+}
+
+function syncView(slot) {
+  if (syncing || state.mode !== 'compare' || !maps.a || !maps.b) return;
+  const source = maps[slot];
+  const dest = maps[slot === 'a' ? 'b' : 'a'];
+  const zoom = source.map.getZoom();
+  const center = source.center();
+  const offset = dest.map.project(center, zoom).distanceTo(dest.map.project(dest.center(), zoom));
+  if (dest.map.getZoom() === zoom && offset <= 2) return;
+  syncing = true;
+  dest.map.setView(center, zoom, {reset: true, animate: false});
+  syncing = false;
+}
+
+function configureMaps() {
+  const selectionColor = getComputedStyle(document.documentElement).getPropertyValue('--selection').trim();
+  for (const [slot, map] of Object.entries(maps)) {
+    map.configure({...state.layers, language: state.lang, theme: state.theme, mode: state.mode, selectionColor,
+      track: state.track, selected: state.panel?.kind === 'entity' && state.panel.slot === slot ? state.panel.entity : null});
+    const events = state.layers.events ? EVENTS.filter(event => event.year === state.year[slot]) : [];
+    map.setAnnotations(state.mode === 'location' ? state.point?.xy : null, events);
+  }
+  $('map-hint').hidden = state.mode !== 'location' || Boolean(state.point);
+  const track = $('map-track');
+  track.hidden = state.track == null;
+  track.replaceChildren();
+  if (!track.hidden) {
+    const exit = button('', () => { state.track = null; stop(); refresh(); }, '', 'close');
+    exit.title = exit.ariaLabel = t('exitTrack');
+    track.append(icon('track'), el('span', '', name(state.track)), exit);
+  }
+}
+
+function updateMapState(slot) {
+  const box = $(`state-${slot}`);
+  const issue = state.errors[slot] || (state.baseError ? 'baseError' : null);
+  box.hidden = !(issue || state.rendering[slot] || !catalog);
+  box.classList.toggle('error', Boolean(issue));
+  if (box.hidden) return;
+  if (issue) {
+    box.replaceChildren(el('span', '', t(issue)), button(t('retry'), () => {
+      if (issue === 'baseError') loadBase();
+      else if (!catalog) loadCatalog();
+      else {
+        if (!maps[slot]) setupMap(slot);
+        if (maps[slot]) requestFrame(slot, true);
+      }
+    }, 'link-button'));
+  } else box.replaceChildren(el('span', 'spinner'), el('span', '', t('loading')));
+}
+
+async function requestFrame(slot, force = false) {
+  if (!catalog || !maps[slot]) return;
+  const frame = frameYear(catalog.changes, state.year[slot]);
+  if (!force && (state.frame[slot] === frame || state.wanted[slot] === frame)) return;
+  const serial = ++state.revision[slot];
+  state.wanted[slot] = frame;
+  state.rendering[slot] = true;
+  state.errors[slot] = null;
+  state.frame[slot] = null;
+  maps[slot].setFrame([]);
+  updateCaptions();
+  updateMapState(slot);
+  try {
+    const data = await client.request('frame', frame);
+    if (serial !== state.revision[slot] || frame !== frameYear(catalog.changes, state.year[slot])) return;
+    const display = data.map(item => {
+      const r = catalog.records[item.id];
+      return {...item, entity: r[0], area: r[3], label: r[13], kind: catalog.entities[r[0]][2], member: r[8], color: color(r[0])};
+    });
+    maps[slot].setFrame(display);
+    state.frame[slot] = frame;
+    if (state.focusIntent?.slot === slot) {
+      maps[slot].focusEntity(state.focusIntent.id);
+      state.focusIntent = null;
+    }
+    if (slot === 'a' && !state.playing) {
+      clearTimeout(prefetchTimer);
+      prefetchTimer = setTimeout(() => {
+        const i = bisect(catalog.changes, frame);
+        const years = [catalog.changes[i - 2], catalog.changes[i]].filter(y => y != null);
+        for (const y of years) client.request('prefetch', y).catch(() => {});
+      }, 650);
+    }
+  } catch (error) {
+    if (serial !== state.revision[slot]) return;
+    console.error(error);
+    state.errors[slot] = 'loadError';
+  } finally {
+    if (serial === state.revision[slot]) {
+      state.wanted[slot] = null;
+      state.rendering[slot] = false;
+      updateMapState(slot);
+      updateCaptions();
+    }
+  }
+}
+
+function updateCaptions() {
+  for (const slot of ['a', 'b']) {
+    $(`caption-${slot}`).textContent = labelYear(state.year[slot]);
+    const frame = state.frame[slot];
+    const amount = new Set(maps[slot]?.frame.map(item => item.entity)).size;
+    $(`count-${slot}`).textContent = frame
+      ? `${number(amount)} ${t('entityPlural')}${frame !== state.year[slot] ? ` · ${t('frameSince')} ${labelYear(frame)}` : ''}` : '';
+  }
+}
+
+function nearestRecord(id, year) {
+  return catalog.entities[id][3].map(i => catalog.records[i]).reduce((best, row) => {
+    const distance = r => Math.max(0, ordinal(r[1]) - ordinal(year), ordinal(year) - ordinal(r[2]));
+    return !best || distance(row) < distance(best) ? row : best;
+  }, null);
+}
+
+function showEntity(entity, record, slot = 'a', overlap) {
+  showPanel({kind: 'entity', entity, record, slot, overlap});
+}
+
+function jumpToEntity(id, locate = true, slot = 'a') {
+  const r = nearestRecord(id, state.year[slot]);
+  const adjusted = Math.min(r[2], Math.max(r[1], state.year[slot]));
+  showEntity(id, catalog.records.indexOf(r), slot);
+  setYear(adjusted, slot);
+  if (locate) {
+    if (!state.rendering[slot] && state.frame[slot] === frameYear(catalog.changes, adjusted)) maps[slot].focusEntity(id);
+    else state.focusIntent = {slot, id};
+  }
+}
+
+function playChanges() {
+  if (!catalog || state.track == null) return catalog?.changes || [];
+  const changes = new Set();
+  for (const id of catalog.entities[state.track][3]) {
+    const r = catalog.records[id];
+    changes.add(r[1]);
+    if (r[2] < MAX_YEAR) changes.add(stepYear(r[2], 1));
+  }
+  return [...changes].sort((a, b) => a - b);
+}
+
+function toggleTrack(id) {
+  if (state.track === id) {
+    state.track = null;
+    stop();
+  } else {
+    stop();
+    if (state.mode !== 'world') {
+      setMode('world');
+      showEntity(id);
+    }
+    state.track = id;
+  }
+  refresh();
+}
+
+function setMode(mode) {
+  if (mode === state.mode) {
+    if (mode === 'location' && state.panel?.kind !== 'location') showPanel({kind: 'location'});
+    if (mode === 'compare' && state.panel?.kind !== 'compare') showPanel({kind: 'compare'});
+    return;
+  }
+  stop();
+  const camera = maps.a && [maps.a.center(), maps.a.map.getZoom()];
+  state.mode = mode;
+  state.track = null;
+  state.panel = mode === 'world' ? null : {kind: mode};
+  $('mount-b').hidden = mode !== 'compare';
+  $('compare-year').hidden = mode !== 'compare';
+  if (mode === 'compare') {
+    if (!maps.b) setupMap('b');
+    if (camera && maps.b) {
+      syncing = true;
+      for (const map of Object.values(maps)) {
+        map.map.invalidateSize({pan: true});
+        map.map.setView(...camera, {reset: true, animate: false});
+      }
+      syncing = false;
+    }
+    requestFrame('b');
+  }
+  refresh();
+}
+
+function showPanel(panel) {
+  state.panel = panel;
+  if (compact.matches && panel) setSidebar(false);
+  renderPanel();
+  configureMaps();
+}
+
+function relationships(field) {
+  return (field || '').split(';').map(s => s.trim()).filter(Boolean).map(s => [s, byName.get(s)]);
+}
+
+function showEvent(event, slot = 'a') {
+  setYear(event.year, slot);
+  showPanel({kind: 'event', event, slot});
+}
+
+async function queryPoint(xy, label = '', locate = false) {
+  if (!catalog) return;
+  if (state.mode !== 'location') setMode('location');
+  const serial = ++state.pointRevision;
+  state.point = {xy, label};
+  state.pointLimit = 36;
+  state.pointResults = 'loading';
+  showPanel({kind: 'location'});
+  if (locate) maps.a?.locate(xy);
+  try {
+    const hits = await client.request('point', xy);
+    if (serial === state.pointRevision) state.pointResults = hits;
+  } catch (error) {
+    if (serial !== state.pointRevision) return;
+    console.error(error);
+    state.pointResults = 'error';
+  }
+  if (serial === state.pointRevision && state.panel?.kind === 'location') renderPanel();
+}
+
+function renderPanel() {
+  const panel = state.panel;
+  $('details').hidden = !panel || !catalog;
+  if (!panel || !catalog) return;
+  const slot = panel.slot || 'a';
+  const context = {
+    t, lang: state.lang, catalog, name, color, range, labelYear, year: state.year[slot], formatNumber: number,
+    coords: coordinates, tracking: state.track, getAliases, nearestRecord, toggleTrack, jumpToEntity,
+    relations: relationships, select: showEntity, queryPoint, setYear,
+    reopenOverlap: value => showPanel(value),
+    focus: p => maps[p.slot].focusEntity(p.entity, p.record),
+    focusEvent: event => maps[slot].locate(event.point),
+    pointLimit: state.pointLimit, morePoints: () => { state.pointLimit += 36; renderPanel(); }
+  };
+  const renderers = {
+    entity: [t('entities'), () => entityPanel(context, panel)],
+    overlap: [t('exploration'), () => overlapPanel(context, panel)],
+    event: [t('events'), () => eventPanel(context, panel.event)],
+    location: [t('places'), () => locationPanel(context, state.point, state.pointResults)],
+    compare: [t('compare'), () => comparisonPanel(context, [state.year.a, state.year.b])],
+    unknown: [t('unknown'), () => [el('h2', 'detail-title', t('noCoverageTitle')),
+      el('p', 'detail-subtitle', coordinates(panel.xy)),
+      button(t('pointSearch'), () => queryPoint(panel.xy), 'action-btn primary', 'pin')]]
+  };
+  const [kicker, display] = renderers[panel.kind];
+  $('details-kicker').textContent = kicker;
+  $('details-body').replaceChildren(...display());
+}
+
+function setSidebar(open) {
+  $('sidebar').hidden = !open;
+  $('sidebar-toggle').setAttribute('aria-expanded', String(open));
+}
+
+function buildSidebar() {
+  $('era-list').replaceChildren(...ERAS.map(era => {
+    const item = button(localize(era.title), () => setYear(era.year), '');
+    item.append(el('small', '', labelYear(era.year)));
+    item.setAttribute('aria-current', String(era.year === state.year.a));
+    item.dataset.year = era.year;
+    return item;
+  }));
+  $('place-list').replaceChildren(...PLACE_PRESETS.map(place =>
+    button(localize(place.title), () => queryPoint(place.point, localize(place.title), true), '', 'pin')));
+}
+
+function rankedNames(names, needle, preferred) {
+  if (preferred === needle) return 0;
+  if (names.includes(needle)) return 1;
+  if (names.some(value => value.startsWith(needle))) return 2;
+  if (names.some(value => value.includes(needle))) return 3;
+  return Infinity;
+}
+
+function result(title, subtitle, fn, colorValue) {
+  const node = el('button', 'result-button');
+  node.type = 'button';
+  node.append(dot(colorValue), el('span', '', title), el('small', '', subtitle));
+  node.addEventListener('click', fn);
+  return node;
+}
+
+function renderSearch() {
+  const holder = $('search-results');
+  const needle = normalized(state.search);
+  holder.hidden = !needle;
+  $('era-section').hidden = $('place-section').hidden = Boolean(needle);
+  if (!needle) return;
+  if (!catalog) {
+    holder.replaceChildren(el('p', 'fine-print', t('loading')));
+    return;
+  }
+  const entities = searchIndex.map(item => [item, rankedNames(item.names, needle, item.origin)])
+    .filter(([, rank]) => Number.isFinite(rank)).sort((a, b) => a[1] - b[1] || name(a[0].id).localeCompare(name(b[0].id)));
+  const cityResults = [
+    ...PLACE_PRESETS.map(p => ({title: p.title, point: p.point, aliases: p.aliases, importance: 1e8})),
+    ...state.places.map(([n, z, x, y, importance, aliases]) => ({title: [z || n, n], point: [x, y], importance, aliases}))
+  ].map(p => [p, rankedNames([...p.title, ...p.aliases].map(normalized), needle, normalized(localize(p.title)))])
+    .filter(([, rank]) => Number.isFinite(rank)).sort((a, b) => a[1] - b[1] || b[0].importance - a[0].importance);
+  const nodes = [];
+  if (entities.length) {
+    nodes.push(el('h3', '', t('entities')));
+    for (const [item] of entities.slice(0, 20)) {
+      const [start] = item.coverage[0];
+      const end = item.coverage.at(-1)[1];
+      nodes.push(result(name(item.id), range(start, end), () => jumpToEntity(item.id), color(item.id)));
+    }
+  }
+  if (cityResults.length) {
+    nodes.push(el('h3', '', t('placeResults')));
+    const seen = new Set();
+    for (const [item] of cityResults) {
+      const key = item.point.map(value => value.toFixed(3)).join(',');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      nodes.push(result(localize(item.title), coordinates(item.point), () =>
+        queryPoint(item.point, localize(item.title), true)));
+      if (seen.size === 12) break;
+    }
+  }
+  if (!nodes.length) nodes.push(el('p', 'fine-print', t('noResults')));
+  holder.replaceChildren(...nodes);
+}
+
+function timeBounds() {
+  if (state.scale === 'all') return [MIN_YEAR, MAX_YEAR];
+  const middle = ordinal(state.nearCenter);
+  const first = Math.max(0, Math.min(ordinal(MAX_YEAR) - 100, middle - 50));
+  return [historicalYear(first), historicalYear(first + 100)];
+}
+
+function updateTimeline() {
+  for (const slot of ['a', 'b']) {
+    const year = state.year[slot];
+    const input = $(`year-${slot}`);
+    if (document.activeElement !== input) input.value = Math.abs(year);
+    $(`era-${slot}`).value = year < 0 ? '-1' : '1';
+    [...$(`era-${slot}`).options].forEach(option => {
+      option.textContent = state.lang === 'en' ? (option.value === '1' ? 'CE' : 'BCE')
+        : (option.value === '1' ? '公元' : '公元前');
+    });
+    input.setAttribute('aria-label', t(slot === 'a' ? 'currentYear' : 'comparisonYear'));
+    $(`era-${slot}`).setAttribute('aria-label', t('eraUnit'));
+  }
+
+  const [first, last] = timeBounds();
+  const min = ordinal(first), max = ordinal(last);
+  const position = year => (ordinal(year) - min) / (max - min) * 100;
+  const scrub = $('scrub');
+  scrub.min = min;
+  scrub.max = max;
+  scrub.value = ordinal(state.year.a);
+  scrub.setAttribute('aria-valuetext', labelYear(state.year.a));
+  scrub.style.setProperty('--scrub-location', `${position(state.year.a)}%`);
+  for (const node of $('era-list').children) node.setAttribute('aria-current', String(+node.dataset.year === state.year.a));
+
+  const grouped = ERAS.filter(era => era.until !== null);
+  const bands = grouped.flatMap((era, index) => {
+    const span = Math.min(max + 1, ordinal(era.until) + 1) - Math.max(min, index ? ordinal(grouped[index - 1].until) + 1 : 0);
+    if (span <= 0) return [];
+    const band = el('span');
+    band.style.flex = String(span);
+    band.style.background = era.color;
+    band.title = localize(era.title);
+    return [band];
+  });
+  $('track-eras').replaceChildren(...bands);
+  let tickYears;
+  if (state.scale === 'near') {
+    tickYears = Array.from({length: 5}, (_, i) => historicalYear(Math.round(min + (max - min) * i / 4)));
+  } else {
+    tickYears = matchMedia('(max-width: 590px)').matches ? [MIN_YEAR, -2000, -500, 1000, MAX_YEAR]
+      : [MIN_YEAR, -2500, -1500, -500, 500, 1000, 1500, MAX_YEAR];
+  }
+  $('timeline-ticks').replaceChildren(...tickYears.map(year => {
+    const tick = el('span', '', labelYear(year));
+    tick.style.left = `${position(year)}%`;
+    return tick;
+  }));
+
+  const events = state.layers.events ? EVENTS.filter(event => event.year >= first && event.year <= last) : [];
+  $('timeline-events').replaceChildren(...events.map(event => {
+    const marker = button('', () => showEvent(event), '');
+    marker.style.left = `${position(event.year)}%`;
+    marker.title = marker.ariaLabel = `${event.date} · ${localize(event.title)}`;
+    return marker;
+  }));
+  const play = $('play');
+  play.replaceChildren(icon(state.playing ? 'pause' : 'play'));
+  play.title = play.ariaLabel = t(state.playing ? 'pause' : 'play');
+  play.setAttribute('aria-pressed', String(state.playing));
+  const changes = playChanges();
+  const before = bisect(changes, state.year.a - 1);
+  const after = bisect(changes, state.year.a);
+  $('prev-change').disabled = !before;
+  $('next-change').disabled = after === changes.length;
+  $('prev-year').disabled = state.year.a === MIN_YEAR;
+  $('next-year').disabled = state.year.a === MAX_YEAR;
+  play.disabled = !changes.length;
+}
+
+function setYear(year, slot = 'a', options = {}) {
+  if (!isYear(year)) return;
+  if (!options.playback) stop();
+  if (state.year[slot] !== year && ['overlap', 'unknown', 'event'].includes(state.panel?.kind) && state.panel.slot === slot) state.panel = null;
+  state.year[slot] = year;
+  const [first, last] = timeBounds();
+  if (slot === 'a' && (year < first || year > last)) state.nearCenter = year;
+  if (slot === 'a' && !options.scrubbing) $('year-a').value = Math.abs(year);
+  if (slot === 'b') $('year-b').value = Math.abs(year);
+  if (slot === 'a') {
+    const url = new URL(location.href);
+    url.searchParams.set('year', year);
+    history.replaceState(null, '', url);
+  }
+  if (options.scrubbing) {
+    if (catalog && state.frame[slot] !== frameYear(catalog.changes, year)) {
+      ++state.revision[slot];
+      state.wanted[slot] = null;
+      state.rendering[slot] = true;
+      state.errors[slot] = null;
+      state.frame[slot] = null;
+      if (maps[slot]?.frame.length) maps[slot].setFrame([]);
+      updateMapState(slot);
+    }
+    clearTimeout(scrubTimer);
+    scrubTimer = setTimeout(() => requestFrame(slot), 140);
+  } else {
+    clearTimeout(scrubTimer);
+    requestFrame(slot);
+  }
+  updateTimeline();
+  updateCaptions();
+  configureMaps();
+  renderPanel();
+}
+
+function stepChange(direction, playback = false) {
+  const changes = playChanges();
+  const current = state.year.a;
+  const index = direction < 0 ? bisect(changes, current - 1) - 1 : bisect(changes, current);
+  const year = changes[index];
+  if (year == null) return false;
+  setYear(year, 'a', {playback});
+  return true;
+}
+
+function schedulePlay() {
+  clearTimeout(playTimer);
+  if (!state.playing) return;
+  playTimer = setTimeout(() => {
+    if (state.errors.a || document.hidden) {
+      stop();
+      updateTimeline();
+      return;
+    }
+    if (state.rendering.a || stepChange(1, true)) schedulePlay();
+    else {
+      stop();
+      updateTimeline();
+    }
+  }, 720 / state.speed);
+}
+
+function stop() {
+  clearTimeout(playTimer);
+  state.playing = false;
+}
+
+function togglePlay() {
+  if (state.playing) stop();
+  else {
+    state.playing = true;
+    const changes = playChanges();
+    const end = bisect(changes, state.year.a) >= changes.length;
+    if (changes.length && (end || (state.track != null && state.year.a < changes[0]))) {
+      setYear(changes[0], 'a', {playback: true});
+    }
+    schedulePlay();
+  }
+  updateTimeline();
+}
+
+function applyLanguage() {
+  document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-Hant';
+  document.title = `ChronoWorld · ${state.lang === 'en' ? 'Interactive Historical World Atlas' : '互動世界歷史地圖'}`;
+  for (const node of document.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
+  for (const node of document.querySelectorAll('[data-tip]')) node.title = node.ariaLabel = t(node.dataset.tip);
+  for (const node of document.querySelectorAll('[data-placeholder]')) {
+    node.placeholder = t(node.dataset.placeholder);
+    node.setAttribute('aria-label', t(node.dataset.placeholder));
+  }
+  $('map-a').setAttribute('aria-label', t('world'));
+  $('map-b').setAttribute('aria-label', t('compare'));
+  $('language-toggle').textContent = state.lang === 'en' ? '中文' : 'EN';
+  $('language-toggle').setAttribute('aria-label', state.lang === 'en' ? '繁體中文' : 'English');
+  buildSidebar();
+  renderSearch();
+  if ($('about').open) renderAbout();
+}
+
+function setTheme(theme) {
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  $('theme-toggle').replaceChildren(icon(theme === 'dark' ? 'sun' : 'moon'));
+  preference('theme', theme);
+  configureMaps();
+}
+
+function refresh() {
+  for (const node of document.querySelectorAll('[data-mode]')) node.setAttribute('aria-pressed', String(node.dataset.mode === state.mode));
+  $('workspace').classList.toggle('location-mode', state.mode === 'location');
+  renderPanel();
+  configureMaps();
+  updateTimeline();
+  updateCaptions();
+  updateMapState('a');
+  if (state.mode === 'compare') updateMapState('b');
+}
+
+function renderAbout() {
+  const nodes = [];
+  for (const source of SOURCE_TEXT) {
+    nodes.push(el('h3', '', typeof source.title === 'string' ? source.title : localize(source.title)));
+    nodes.push(el('p', '', localize(source.body)));
+    if (source.links) {
+      const buttons = el('p');
+      for (const [label, href] of source.links) buttons.append(link(label, href));
+      nodes.push(buttons);
+    }
+  }
+  const events = el('div', 'source-links');
+  for (const event of EVENTS) {
+    events.append(button(`${event.year} · ${localize(event.title)}`, () => {
+      $('about').close();
+      showEvent(event);
+    }, 'action-btn'));
+  }
+  nodes.push(el('h3', '', t('events')), events);
+  $('about-body').replaceChildren(...nodes);
+}
+
+function openAbout() {
+  renderAbout();
+  $('about').showModal();
+}
+
+function yearForm(slot) {
+  const input = $(`year-${slot}`);
+  const select = $(`era-${slot}`);
+  const form = $(`year-form-${slot}`);
+  const submit = () => {
+    const value = Number(input.value) * Number(select.value);
+    input.setCustomValidity(isYear(value) ? '' : t('zeroError'));
+    if (!form.reportValidity()) return false;
+    setYear(value, slot);
+    return true;
+  };
+  form.addEventListener('submit', event => { event.preventDefault(); submit(); });
+  input.addEventListener('input', () => input.setCustomValidity(''));
+  input.addEventListener('change', () => {
+    if (input.value && isYear(Number(input.value) * Number(select.value))) {
+      setYear(Number(input.value) * Number(select.value), slot);
+    }
+  });
+  select.addEventListener('change', submit);
+}
+
+async function loadBase() {
+  state.baseError = false;
+  try {
+    state.base = await packed('./data/basemap.bin');
+    for (const map of Object.values(maps)) map.setBase(state.base);
+  } catch (error) {
+    console.error(error);
+    state.baseError = true;
+  }
+  updateMapState('a');
+  if (maps.b) updateMapState('b');
+}
+
+async function loadCatalog() {
+  if (loading || catalog) return;
+  loading = true;
+  state.errors.a = null;
+  updateMapState('a');
+  try {
+    client = new AtlasClient();
+    catalog = await packed('./data/catalog.bin');
+    byName = new Map(catalog.entities.map((e, index) => [e[1], index]));
+    reindex();
+    if (!compact.matches && !state.panel && state.mode === 'world' && state.year.a === 117) {
+      const id = byName.get('Roman Empire');
+      if (id != null) state.panel = {kind: 'entity', entity: id, slot: 'a'};
+    }
+    if (!maps.a) setupMap('a');
+    refresh();
+    renderSearch();
+    if (state.panel?.kind === 'entity' && state.year.a === 117) {
+      requestAnimationFrame(() => {
+        maps.a?.map.invalidateSize({pan: true});
+        maps.a?.world();
+      });
+    }
+    requestFrame('a');
+    if (state.mode === 'compare') requestFrame('b');
+  } catch (error) {
+    console.error(error);
+    state.errors.a = 'loadError';
+    updateMapState('a');
+  } finally {
+    loading = false;
+  }
+}
+
+$('sidebar-toggle').onclick = () => setSidebar($('sidebar').hidden);
+$('sidebar-close').onclick = () => setSidebar(false);
+$('details-close').onclick = () => showPanel(null);
+for (const node of document.querySelectorAll('[data-mode]')) node.onclick = () => setMode(node.dataset.mode);
+for (const id of ['about-open', 'legend-source', 'map-source']) $(id).onclick = openAbout;
+$('about-close').onclick = () => $('about').close();
+$('about').onclick = event => { if (event.target === $('about')) $('about').close(); };
+$('language-toggle').onclick = () => {
+  state.lang = state.lang === 'en' ? 'zh' : 'en';
+  preference('language', state.lang);
+  applyLanguage();
+  refresh();
+};
+$('theme-toggle').onclick = () => setTheme(state.theme === 'dark' ? 'light' : 'dark');
+$('layers-toggle').onclick = () => {
+  const hidden = $('layer-pop').hidden = !$('layer-pop').hidden;
+  $('layers-toggle').setAttribute('aria-expanded', String(!hidden));
+};
+$('layers-close').onclick = () => {
+  $('layer-pop').hidden = true;
+  $('layers-toggle').setAttribute('aria-expanded', 'false');
+};
+for (const layer of Object.keys(state.layers)) {
+  $(`layer-${layer}`).onchange = event => {
+    state.layers[layer] = event.target.checked;
+    configureMaps();
+    if (layer === 'events') updateTimeline();
+  };
+}
+$('zoom-in').onclick = () => maps.a?.map.zoomIn();
+$('zoom-out').onclick = () => maps.a?.map.zoomOut();
+$('reset-view').onclick = () => maps.a?.world();
+$('fullscreen').onclick = async () => {
+  const workspace = $('map-workspace');
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else if (workspace.classList.contains('expanded')) workspace.classList.remove('expanded');
+  else {
+    try { await workspace.requestFullscreen(); }
+    catch { workspace.classList.add('expanded'); }
+  }
+};
+$('search').oninput = event => { state.search = event.target.value; renderSearch(); };
+$('search').onkeydown = event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    $('search-results').querySelector('button')?.click();
+  }
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    $('search-results').querySelector('button')?.focus();
+  }
+};
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    if ($('map-workspace').classList.contains('expanded')) $('map-workspace').classList.remove('expanded');
+    else if (!$('layer-pop').hidden) $('layers-close').click();
+    else if (compact.matches && !$('sidebar').hidden) setSidebar(false);
+  }
+  if (event.target.closest?.('input, select, textarea, [contenteditable]') || $('about').open) return;
+  if (event.key === '/' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k')) {
+    event.preventDefault();
+    setSidebar(true);
+    $('search').focus();
+  }
+});
+$('prev-year').onclick = () => setYear(stepYear(state.year.a, -1));
+$('next-year').onclick = () => setYear(stepYear(state.year.a, 1));
+$('prev-change').onclick = () => stepChange(-1);
+$('next-change').onclick = () => stepChange(1);
+$('play').onclick = togglePlay;
+$('scrub').oninput = event => setYear(historicalYear(+event.target.value), 'a', {scrubbing: true});
+$('scrub').onchange = () => {
+  clearTimeout(scrubTimer);
+  requestFrame('a');
+};
+$('speed').onchange = event => { state.speed = Number(event.target.value); schedulePlay(); };
+$('scale').onchange = event => {
+  state.scale = event.target.value;
+  state.nearCenter = state.year.a;
+  updateTimeline();
+};
+compact.addEventListener('change', event => setSidebar(!event.matches));
+window.addEventListener('resize', updateTimeline);
+
+yearForm('a');
+yearForm('b');
+setSidebar(!compact.matches);
+applyLanguage();
+setTheme(state.theme);
+setupMap('a');
+refresh();
+loadBase();
+loadCatalog();
+packed('./data/names.bin').then(data => {
+  state.names = data;
+  reindex();
+  renderSearch();
+  refresh();
+}).catch(error => console.warn('Polity name translations unavailable', error));
+packed('./data/places.bin').then(data => {
+  state.places = data;
+  renderSearch();
+}).catch(error => console.warn('Extended place search unavailable', error));
