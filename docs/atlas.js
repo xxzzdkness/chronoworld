@@ -1,5 +1,5 @@
 import {campaigns, CampaignMarkers} from './campaigns.js';
-import {TimelineMotion, warmMotion} from './timeline-motion.js';
+import {TimelineMotion, warmMotion} from './timeline-motion.js?v=a46446e';
 import {AtlasClient, MIN_YEAR, MAX_YEAR, activeIn, bisect, colorFor, frameYear, historicalYear,
   intervals, isYear, ordinal, packed, stepYear, wrapLongitude} from './data.js';
 import {ERAS, EVENTS, PLACE_PRESETS, SOURCE_TEXT, local, translate} from './content.js';
