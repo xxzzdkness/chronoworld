@@ -25,6 +25,29 @@ const localize = values => local(values, state.lang);
 const maps = {};
 let client, catalog, byName, searchIndex = [], loading;
 let playTimer, prefetchTimer, syncing = false;
+const wars = [
+  {title: ['第一次世界大戰 · 歐洲', 'World War I · Europe'], first: 1914, last: 1918, bounds: [[40,-3],[57,34]]},
+  {title: ['第二次世界大戰 · 歐洲', 'World War II · Europe'], first: 1939, last: 1945, bounds: [[39,-6],[61,42]]},
+  {title: ['美國內戰', 'American Civil War'], first: 1861, last: 1865, bounds: [[29,-98],[41,-74]]}
+];
+let war = null;
+let playbackFrame = 0;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+function startWar(selection) {
+  if (!catalog || !maps.a) return;
+  stop();
+  setMode('world');
+  state.track = null;
+  state.focusIntent = null;
+  showPanel(null);
+  if (compact.matches) setSidebar(false);
+  war = selection;
+  maps.a.map.invalidateSize();
+  maps.a.map.fitBounds(war.bounds, {padding: [18, 18], animate: false});
+  setYear(war.first);
+  togglePlay();
+}
 
 function readPreference(key) {
   try { return localStorage.getItem(`chronoworld-${key}`); }
@@ -138,8 +161,14 @@ function configureMaps() {
   }
   $('map-hint').hidden = state.mode !== 'location' || Boolean(state.point);
   const track = $('map-track');
-  track.hidden = state.track == null;
+  track.hidden = state.track == null && !war;
   track.replaceChildren();
+  if (war) {
+    const exit = button('', () => { stop(); war = null; refresh(); }, '', 'close');
+    exit.title = exit.ariaLabel = state.lang === 'en' ? 'Exit replay' : '離開回播';
+    track.append(icon('play'), el('span', '', localize(war.title)), exit);
+    return;
+  }
   if (!track.hidden) {
     const exit = button('', () => { state.track = null; stop(); refresh(); }, '', 'close');
     exit.title = exit.ariaLabel = t('exitTrack');
@@ -252,6 +281,7 @@ function jumpToEntity(id, locate = true, slot = 'a') {
 }
 
 function playChanges() {
+  if (war) return Array.from({length: war.last - war.first + 1}, (_, i) => war.first + i);
   if (!catalog || state.track == null) return catalog?.changes || [];
   const changes = new Set();
   for (const id of catalog.entities[state.track][3]) {
@@ -263,6 +293,7 @@ function playChanges() {
 }
 
 function toggleTrack(id) {
+  war = null;
   if (state.track === id) {
     state.track = null;
     stop();
@@ -278,6 +309,7 @@ function toggleTrack(id) {
 }
 
 function setMode(mode) {
+  if (war) { stop(); war = null; refresh(); }
   if (mode === state.mode) {
     if (mode === 'location' && state.panel?.kind !== 'location') showPanel({kind: 'location'});
     if (mode === 'compare' && state.panel?.kind !== 'compare') showPanel({kind: 'compare'});
@@ -376,6 +408,14 @@ function setSidebar(open) {
 }
 
 function buildSidebar() {
+  $('war-heading').textContent = state.lang === 'en' ? 'War replays' : '戰爭回播';
+  $('war-note').textContent = state.lang === 'en' ? 'Annual territory records. Transitions illustrate change between records.' : '逐年播放政權疆域紀錄。過場動畫示意兩年之間的版圖變化。';
+  $('war-list').replaceChildren(...wars.map(entry => {
+    const item = button(localize(entry.title), () => startWar(entry), '');
+    item.append(el('small', '', entry.first + '–' + entry.last));
+    item.disabled = !catalog || !maps.a;
+    return item;
+  }));
   $('era-list').replaceChildren(...ERAS.map(era => {
     const item = button(localize(era.title), () => setYear(era.year), '');
     item.append(el('small', '', labelYear(era.year)));
@@ -446,6 +486,7 @@ function renderSearch() {
 }
 
 function timeBounds() {
+  if (war) return [war.first, war.last];
   if (state.scale === 'all') return [MIN_YEAR, MAX_YEAR];
   const middle = ordinal(state.nearCenter);
   const first = Math.max(0, Math.min(ordinal(MAX_YEAR) - 100, middle - 50));
@@ -489,7 +530,7 @@ function updateTimeline() {
   });
   $('track-eras').replaceChildren(...bands);
   let tickYears;
-  if (state.scale === 'near') {
+  if (war || state.scale === 'near') {
     tickYears = Array.from({length: 5}, (_, i) => historicalYear(Math.round(min + (max - min) * i / 4)));
   } else {
     tickYears = matchMedia('(max-width: 590px)').matches ? [MIN_YEAR, -2000, -500, 1000, MAX_YEAR]
@@ -517,13 +558,15 @@ function updateTimeline() {
   const after = bisect(changes, state.year.a);
   $('prev-change').disabled = !before;
   $('next-change').disabled = after === changes.length;
-  $('prev-year').disabled = state.year.a === MIN_YEAR;
-  $('next-year').disabled = state.year.a === MAX_YEAR;
+  $('prev-year').disabled = state.year.a === (war?.first ?? MIN_YEAR);
+  $('next-year').disabled = state.year.a === (war?.last ?? MAX_YEAR);
+  $('scale').disabled = Boolean(war);
   play.disabled = !changes.length;
 }
 
 function setYear(year, slot = 'a', options = {}) {
   if (!isYear(year)) return;
+  if (war && slot === 'a' && (year < war.first || year > war.last)) war = null;
   if (!options.playback) stop();
   if (slot === 'a') cancelPreview();
   if (state.year[slot] !== year && ['overlap', 'unknown', 'event'].includes(state.panel?.kind) && state.panel.slot === slot) state.panel = null;
@@ -556,23 +599,49 @@ function stepChange(direction, playback = false) {
 
 function schedulePlay() {
   clearTimeout(playTimer);
+  cancelAnimationFrame(playbackFrame);
   if (!state.playing) return;
+  const dwell = (war ? 1550 : 720) / state.speed;
   playTimer = setTimeout(() => {
     if (state.errors.a || document.hidden) {
       stop();
       updateTimeline();
       return;
     }
-    if (state.rendering.a || stepChange(1, true)) schedulePlay();
-    else {
+    if (state.rendering.a) { schedulePlay(); return; }
+    const changes = playChanges();
+    const from = state.year.a;
+    const next = changes[bisect(changes, from)];
+    if (next === undefined) {
       stop();
       updateTimeline();
+      return;
     }
-  }, 720 / state.speed);
+    const advance = () => {
+      setYear(next, 'a', {playback: true});
+      schedulePlay();
+    };
+    if (!motion || reduceMotion.matches || state.mode === 'compare' || next - from > 20) {
+      advance();
+      return;
+    }
+    const start = performance.now();
+    const duration = Math.min(700, dwell * .55);
+    function animate(now) {
+      const progress = Math.min(1, (now - start) / duration);
+      if (progress >= 1) { advance(); return; }
+      const eased = progress * progress * (3 - 2 * progress);
+      motion.draw(ordinal(from) + (ordinal(next) - ordinal(from)) * eased);
+      playbackFrame = requestAnimationFrame(animate);
+    }
+    playbackFrame = requestAnimationFrame(animate);
+  }, dwell);
 }
 
 function stop() {
   clearTimeout(playTimer);
+  cancelAnimationFrame(playbackFrame);
+  if (state.playing) motion?.hide();
   state.playing = false;
 }
 
@@ -697,6 +766,7 @@ async function loadCatalog() {
   try {
     client = new AtlasClient();
     [catalog, state.names] = await Promise.all([packed('./data/catalog.bin'), packed('./data/names.bin?v=2')]);
+    buildSidebar();
     byName = new Map(catalog.entities.map((e, index) => [e[1], index]));
     reindex();
     prepareMotion();
@@ -897,6 +967,9 @@ scrub.onkeydown = event => {
   setYear(historicalYear(value));
 };
 $('speed').onchange = event => { state.speed = Number(event.target.value); schedulePlay(); };
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && state.playing) { stop(); updateTimeline(); }
+});
 $('scale').onchange = event => {
   state.scale = event.target.value;
   state.nearCenter = state.year.a;

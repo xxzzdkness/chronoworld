@@ -67,12 +67,15 @@ function makePatch(before, after, x, y, width, height, view, path, color, opacit
   for(let i=0;i<a.length;i++) {
     pixels.data.set(rgb.subarray(0,3),i*4);
     if(a[i]===b[i]) pixels.data[i*4+3]=a[i];
-    else moving.push(i);
+    else {
+      moving.push(i);
+      start.d[i]=Math.max(-end.depth,start.d[i]);
+      end.d[i]=Math.max(-start.depth,end.d[i])-start.d[i];
+    }
   }
   return (target,t) => {
     for(const i of moving) {
-      const left=Math.max(-end.depth,start.d[i]), right=Math.max(-start.depth,end.d[i]);
-      const d=left+(right-left)*t;
+      const d=start.d[i]+end.d[i]*t;
       const alpha=(a[i]>=128) === (b[i]>=128) ? a[i]+(b[i]-a[i])*t
         : Math.min(1,Math.max(0,.5+d))*Math.max(a[i],b[i]);
       pixels.data[i*4+3]=t<=0?a[i]:t>=1?b[i]:alpha;
@@ -119,7 +122,12 @@ export class TimelineMotion {
     ctx.clearRect(0,0,size.x,size.y);
     for(const draw of this.layers) draw(ctx,t);
     ctx.globalAlpha=1;
-    if(this.atlas.style.labels) ctx.drawImage(t<.5?this.leftLabels:this.rightLabels,0,0);
+    if(this.atlas.style.labels) {
+      const blend=Math.max(0,Math.min(1,(t-.35)/.3));
+      if(blend<1) {ctx.globalAlpha=1-blend;ctx.drawImage(this.leftLabels,0,0);}
+      if(blend>0) {ctx.globalAlpha=blend;ctx.drawImage(this.rightLabels,0,0);}
+      ctx.globalAlpha=1;
+    }
     this.surface.hidden=false;
     map.getContainer().classList.add('motion-active');
   }
