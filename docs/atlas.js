@@ -1,3 +1,4 @@
+import {campaigns, CampaignMarkers} from './campaigns.js';
 import {TimelineMotion, warmMotion} from './timeline-motion.js';
 import {AtlasClient, MIN_YEAR, MAX_YEAR, activeIn, bisect, colorFor, frameYear, historicalYear,
   intervals, isYear, ordinal, packed, stepYear, wrapLongitude} from './data.js';
@@ -28,9 +29,11 @@ let playTimer, prefetchTimer, syncing = false;
 const wars = [
   {title: ['第一次世界大戰 · 歐洲', 'World War I · Europe'], first: 1914, last: 1918, bounds: [[40,-3],[57,34]]},
   {title: ['第二次世界大戰 · 歐洲', 'World War II · Europe'], first: 1939, last: 1945, bounds: [[39,-6],[61,42]]},
-  {title: ['美國內戰', 'American Civil War'], first: 1861, last: 1865, bounds: [[29,-98],[41,-74]]}
+  {title: ['美國內戰', 'American Civil War'], first: 1861, last: 1865, bounds: [[29,-98],[41,-74]]},
+  ...campaigns
 ];
 let war = null;
+let stageIndex = 0, campaignMarkers;
 let playbackFrame = 0;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -43,9 +46,10 @@ function startWar(selection) {
   showPanel(null);
   if (compact.matches) setSidebar(false);
   war = selection;
+  stageIndex = 0;
   maps.a.map.invalidateSize();
   maps.a.map.fitBounds(war.bounds, {padding: [18, 18], animate: false});
-  setYear(war.first);
+  setYear(war.first, 'a', {stage: true});
   togglePlay();
 }
 
@@ -160,13 +164,33 @@ function configureMaps() {
     map.setAnnotations(state.mode === 'location' ? state.point?.xy : null, events);
   }
   $('map-hint').hidden = state.mode !== 'location' || Boolean(state.point);
+  updateMapTrack();
+}
+
+function updateMapTrack() {
+  if (maps.a) {
+    campaignMarkers ??= new CampaignMarkers(maps.a.map);
+    campaignMarkers.show(war?.stages ? war : null, stageIndex);
+  }
   const track = $('map-track');
+  track.classList.toggle('campaign-track', Boolean(war?.stages));
   track.hidden = state.track == null && !war;
   track.replaceChildren();
   if (war) {
     const exit = button('', () => { stop(); war = null; refresh(); }, '', 'close');
     exit.title = exit.ariaLabel = state.lang === 'en' ? 'Exit replay' : '離開回播';
-    track.append(icon('play'), el('span', '', localize(war.title)), exit);
+    if (war.stages) {
+      const stage = war.stages[stageIndex];
+      const info = el('div', 'campaign-info');
+      const details = el('small', '', stage.date + ' · ' + (stageIndex + 1) + '/' + war.stages.length);
+      const source = el('a', '', state.lang === 'en' ? 'Source' : '史料');
+      source.href = war.source;
+      source.target = '_blank';
+      source.rel = 'noopener noreferrer';
+      details.append(' · ', source);
+      info.append(details, el('strong', '', localize(stage.title)));
+      track.append(info, exit);
+    } else track.append(icon('play'), el('span', '', localize(war.title)), exit);
     return;
   }
   if (!track.hidden) {
@@ -409,10 +433,10 @@ function setSidebar(open) {
 
 function buildSidebar() {
   $('war-heading').textContent = state.lang === 'en' ? 'War replays' : '戰爭回播';
-  $('war-note').textContent = state.lang === 'en' ? 'Annual territory records. Transitions illustrate change between records.' : '逐年播放政權疆域紀錄。過場動畫示意兩年之間的版圖變化。';
+  $('war-note').textContent = state.lang === 'en' ? 'Borders follow annual records. Numbered locations mark selected campaign events.' : '疆界依年度紀錄過渡。編號地點標示戰役中的主要事件。';
   $('war-list').replaceChildren(...wars.map(entry => {
     const item = button(localize(entry.title), () => startWar(entry), '');
-    item.append(el('small', '', entry.first + '–' + entry.last));
+    item.append(el('small', '', entry.first === entry.last ? String(entry.first) : entry.first + '–' + entry.last));
     item.disabled = !catalog || !maps.a;
     return item;
   }));
@@ -507,10 +531,43 @@ function updateTimeline() {
     $(`era-${slot}`).setAttribute('aria-label', t('eraUnit'));
   }
 
+  const staged = Boolean(war?.stages);
+  const scrub = $('scrub');
+  const play = $('play');
+  play.replaceChildren(icon(state.playing ? 'pause' : 'play'));
+  play.title = play.ariaLabel = t(state.playing ? 'pause' : 'play');
+  play.setAttribute('aria-pressed', String(state.playing));
+  scrub.step = staged ? '1' : '0.01';
+  for (const id of ['prev-change','next-change','prev-year','next-year']) {
+    const control = $(id);
+    control.hidden = staged && id.endsWith('change');
+    const previous = id.startsWith('prev');
+    const stageName = state.lang === 'en' ? (previous ? 'Previous event' : 'Next event') : (previous ? '上一個事件' : '下一個事件');
+    control.title = control.ariaLabel = staged ? stageName : t(control.dataset.tip);
+  }
+  if (staged) {
+    const stages = war.stages, lastIndex = stages.length - 1;
+    scrub.min = 0;
+    scrub.max = lastIndex;
+    scrub.value = stageIndex;
+    scrub.setAttribute('aria-valuetext', stages[stageIndex].date + ' · ' + localize(stages[stageIndex].title));
+    scrub.style.setProperty('--scrub-location', (100 * stageIndex / lastIndex) + '%');
+    $('timeline-events').replaceChildren();
+    $('track-eras').replaceChildren();
+    $('timeline-ticks').replaceChildren(...stages.map((stage, i) => {
+      const tick = el('span', '', stage.date);
+      tick.style.left = (100 * i / lastIndex) + '%';
+      return tick;
+    }));
+    $('prev-year').disabled = stageIndex === 0;
+    $('next-year').disabled = stageIndex === lastIndex;
+    $('scale').disabled = true;
+    play.disabled = false;
+    return;
+  }
   const [first, last] = timeBounds();
   const min = ordinal(first), max = ordinal(last);
   const position = year => (ordinal(year) - min) / (max - min) * 100;
-  const scrub = $('scrub');
   scrub.min = min;
   scrub.max = max;
   scrub.value = ordinal(state.year.a);
@@ -549,10 +606,6 @@ function updateTimeline() {
     marker.title = marker.ariaLabel = `${event.date} · ${localize(event.title)}`;
     return marker;
   }));
-  const play = $('play');
-  play.replaceChildren(icon(state.playing ? 'pause' : 'play'));
-  play.title = play.ariaLabel = t(state.playing ? 'pause' : 'play');
-  play.setAttribute('aria-pressed', String(state.playing));
   const changes = playChanges();
   const before = bisect(changes, state.year.a - 1);
   const after = bisect(changes, state.year.a);
@@ -566,9 +619,10 @@ function updateTimeline() {
 
 function setYear(year, slot = 'a', options = {}) {
   if (!isYear(year)) return;
+  if (war?.stages && slot === 'a' && !options.stage) war = null;
   if (war && slot === 'a' && (year < war.first || year > war.last)) war = null;
   if (!options.playback) stop();
-  if (slot === 'a') cancelPreview();
+  if (slot === 'a' && !options.playback) cancelPreview();
   if (state.year[slot] !== year && ['overlap', 'unknown', 'event'].includes(state.panel?.kind) && state.panel.slot === slot) state.panel = null;
   state.year[slot] = year;
   const [first, last] = timeBounds();
@@ -580,7 +634,12 @@ function setYear(year, slot = 'a', options = {}) {
     url.searchParams.set('year', year);
     history.replaceState(null, '', url);
   }
-  requestFrame(slot);
+  const settling = requestFrame(slot);
+  if (slot === 'a' && options.playback && !war?.stages) {
+    settling.then(() => {
+      if (state.year.a === year && !activeDrag && !state.rendering.a) motion?.hide();
+    });
+  }
   updateTimeline();
   updateCaptions();
   configureMaps();
@@ -597,11 +656,24 @@ function stepChange(direction, playback = false) {
   return true;
 }
 
+function showStage(index, playback = false) {
+  stageIndex = Math.max(0, Math.min(war.stages.length - 1, index));
+  const year = war.stages[stageIndex].year;
+  if (state.year.a !== year) setYear(year, 'a', {stage: true, playback});
+  else {
+    if (!playback) stop();
+    updateMapTrack();
+    updateTimeline();
+  }
+}
+
 function schedulePlay() {
   clearTimeout(playTimer);
   cancelAnimationFrame(playbackFrame);
   if (!state.playing) return;
-  const dwell = (war ? 1550 : 720) / state.speed;
+  const interval = (war?.stages ? 2900 : war ? 1550 : 720) / state.speed;
+  const animateBorders = motion && !war?.stages && !reduceMotion.matches && state.mode !== 'compare';
+  const duration = animateBorders ? interval * .78 : 0;
   playTimer = setTimeout(() => {
     if (state.errors.a || document.hidden) {
       stop();
@@ -609,6 +681,12 @@ function schedulePlay() {
       return;
     }
     if (state.rendering.a) { schedulePlay(); return; }
+    if (war?.stages) {
+      if (stageIndex + 1 < war.stages.length) showStage(stageIndex + 1, true);
+      if (stageIndex === war.stages.length - 1) { stop(); updateTimeline(); }
+      else schedulePlay();
+      return;
+    }
     const changes = playChanges();
     const from = state.year.a;
     const next = changes[bisect(changes, from)];
@@ -621,21 +699,22 @@ function schedulePlay() {
       setYear(next, 'a', {playback: true});
       schedulePlay();
     };
-    if (!motion || reduceMotion.matches || state.mode === 'compare' || next - from > 20) {
+    if (!duration || next - from > 20) {
       advance();
       return;
     }
+    // Assemble the new interval before starting its clock so setup cannot skip its opening frames.
+    motion.draw(ordinal(from));
     const start = performance.now();
-    const duration = Math.min(700, dwell * .55);
     function animate(now) {
       const progress = Math.min(1, (now - start) / duration);
-      if (progress >= 1) { advance(); return; }
+      if (progress >= 1) { motion.draw(ordinal(next) - 1e-7); advance(); return; }
       const eased = progress * progress * (3 - 2 * progress);
       motion.draw(ordinal(from) + (ordinal(next) - ordinal(from)) * eased);
       playbackFrame = requestAnimationFrame(animate);
     }
     playbackFrame = requestAnimationFrame(animate);
-  }, dwell);
+  }, interval - duration);
 }
 
 function stop() {
@@ -651,7 +730,9 @@ function togglePlay() {
     state.playing = true;
     const changes = playChanges();
     const end = bisect(changes, state.year.a) >= changes.length;
-    if (changes.length && (end || (state.track != null && state.year.a < changes[0]))) {
+    if (war?.stages) {
+      if (stageIndex === war.stages.length - 1) showStage(0, true);
+    } else if (changes.length && (end || (state.track != null && state.year.a < changes[0]))) {
       setYear(changes[0], 'a', {playback: true});
     }
     schedulePlay();
@@ -859,8 +940,8 @@ document.addEventListener('keydown', event => {
     $('search').focus();
   }
 });
-$('prev-year').onclick = () => setYear(stepYear(state.year.a, -1));
-$('next-year').onclick = () => setYear(stepYear(state.year.a, 1));
+$('prev-year').onclick = () => war?.stages ? showStage(stageIndex - 1) : setYear(stepYear(state.year.a, -1));
+$('next-year').onclick = () => war?.stages ? showStage(stageIndex + 1) : setYear(stepYear(state.year.a, 1));
 $('prev-change').onclick = () => stepChange(-1);
 $('next-change').onclick = () => stepChange(1);
 $('play').onclick = togglePlay;
@@ -911,6 +992,7 @@ function paintPreview() {
 }
 
 function beginPreview() {
+  if (war?.stages) { stop(); updateTimeline(); return; }
   if (!catalog || activeDrag) return;
   stop();
   ++settleRevision;
@@ -950,6 +1032,7 @@ async function finishPreview() {
 
 scrub.onpointerdown = beginPreview;
 scrub.oninput = () => {
+  if (war?.stages) { showStage(Math.round(Number(scrub.value))); return; }
   beginPreview();
   targetPosition = Number(scrub.value);
   schedulePreview();
@@ -962,6 +1045,10 @@ scrub.onkeydown = event => {
   const steps = {ArrowLeft:-1, ArrowDown:-1, ArrowRight:1, ArrowUp:1, PageDown:-10, PageUp:10};
   if (!(event.key in steps) && !['Home','End'].includes(event.key)) return;
   event.preventDefault();
+  if (war?.stages) {
+    showStage(event.key === 'Home' ? 0 : event.key === 'End' ? war.stages.length - 1 : stageIndex + steps[event.key]);
+    return;
+  }
   const value = event.key === 'Home' ? Number(scrub.min) : event.key === 'End' ? Number(scrub.max)
     : Math.max(Number(scrub.min), Math.min(Number(scrub.max), ordinal(state.year.a) + steps[event.key]));
   setYear(historicalYear(value));

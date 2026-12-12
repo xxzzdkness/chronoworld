@@ -56,6 +56,13 @@ function makePatch(before, after, x, y, width, height, view, path, color, opacit
     return alpha;
   }
   const a=mask(before), b=mask(after);
+  // The political record can change while the visible part of its polygon stays identical.
+  if (!a.some((alpha, i) => alpha !== b[i])) {
+    return target => {
+      target.globalAlpha=opacity;
+      target.drawImage(buffer,x,y,width,height);
+    };
+  }
   const start=distances(a,w,h), end=distances(b,w,h);
   // No correspondence is needed for islands. New components emerge inside their
   // own footprint, and points outside both endpoint masks stay clear.
@@ -64,15 +71,24 @@ function makePatch(before, after, x, y, width, height, view, path, color, opacit
   ctx.fillStyle=color; ctx.fillRect(0,0,1,1);
   const rgb=ctx.getImageData(0,0,1,1).data;
   const moving=[];
+  let left=w, right=0, top=h, bottom=0;
   for(let i=0;i<a.length;i++) {
-    pixels.data.set(rgb.subarray(0,3),i*4);
-    if(a[i]===b[i]) pixels.data[i*4+3]=a[i];
-    else {
+    const offset=i*4;
+    pixels.data[offset]=rgb[0];
+    pixels.data[offset+1]=rgb[1];
+    pixels.data[offset+2]=rgb[2];
+    pixels.data[offset+3]=a[i];
+    if(a[i]!==b[i]) {
       moving.push(i);
+      const col=i%w, row=Math.floor(i/w);
+      left=Math.min(left,col); right=Math.max(right,col);
+      top=Math.min(top,row); bottom=Math.max(bottom,row);
       start.d[i]=Math.max(-end.depth,start.d[i]);
       end.d[i]=Math.max(-start.depth,end.d[i])-start.d[i];
     }
   }
+  ctx.putImageData(pixels,0,0);
+  const dirtyWidth=right-left+1, dirtyHeight=bottom-top+1;
   return (target,t) => {
     for(const i of moving) {
       const d=start.d[i]+end.d[i]*t;
@@ -80,7 +96,7 @@ function makePatch(before, after, x, y, width, height, view, path, color, opacit
         : Math.min(1,Math.max(0,.5+d))*Math.max(a[i],b[i]);
       pixels.data[i*4+3]=t<=0?a[i]:t>=1?b[i]:alpha;
     }
-    ctx.putImageData(pixels,0,0);
+    ctx.putImageData(pixels,0,0,left,top,dirtyWidth,dirtyHeight);
     target.globalAlpha=opacity;
     target.drawImage(buffer,x,y,width,height);
   };

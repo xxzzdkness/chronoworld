@@ -326,3 +326,27 @@ dialog::backdrop { background: #02080db0; }
 
 .motion-canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
 .motion-active :is(.leaflet-territory-pane, .leaflet-focus-pane, .leaflet-polityLabels-pane, .leaflet-tooltip-pane, .leaflet-annotation-pane) { visibility: hidden; }
+.campaign-marker { pointer-events: none; }
+.campaign-marker span {
+  display: grid; place-items: center; width: 24px; height: 24px; box-sizing: border-box;
+  border-radius: 50%; border: 2px solid white; background: #28483f; color: white;
+  font: 600 13px/1 system-ui; box-shadow: 0 1px 5px #14231d99;
+  transform: scale(.68); opacity: 0;
+  transition: opacity .36s ease, transform .48s ease, background-color .36s ease;
+}
+.campaign-marker.visited span { opacity: .78; transform: scale(.83); }
+.campaign-marker.current span { opacity: 1; transform: scale(1.12); background: #963e1b; }
+.campaign-marker.current span::after {
+  content: ''; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #f8d7a0;
+  animation: campaign-ring .85s ease-out both;
+}
+@keyframes campaign-ring { from { opacity: 1; transform: scale(.9); } to { opacity: 0; transform: scale(2.1); } }
+.map-track.campaign-track { width: max-content; }
+.campaign-info { display: grid; gap: 3px; line-height: 1.25; }
+.campaign-info small { font-size: .78rem; font-variant-numeric: tabular-nums; }
+.campaign-info a { color: inherit; }
+.campaign-info strong { font-size: .94rem; }
+@media (prefers-reduced-motion: reduce) {
+  .campaign-marker span { transition: none; }
+  .campaign-marker.current span::after { animation: none; opacity: 0; }
+}
