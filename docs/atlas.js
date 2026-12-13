@@ -188,6 +188,13 @@ function updateMapTrack() {
       source.target = '_blank';
       source.rel = 'noopener noreferrer';
       details.append(' · ', source);
+      if (war.title[1] === 'Waterloo campaign') {
+        const lesson = el('a', '', state.lang === 'en' ? 'Classroom PDF · US$4.99' : '雙語課堂教材 · US$4.99');
+        lesson.href = 'https://wongster080.gumroad.com/l/chronoworld-waterloo?utm_source=chronoworld&utm_medium=replay&utm_campaign=waterloo';
+        lesson.target = '_blank';
+        lesson.rel = 'noopener noreferrer';
+        details.append(' · ', lesson);
+      }
       info.append(details, el('strong', '', localize(stage.title)));
       track.append(info, exit);
     } else track.append(icon('play'), el('span', '', localize(war.title)), exit);
