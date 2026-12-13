@@ -8,7 +8,7 @@ function campaign(title, bounds, source, stages) {
 
 export const campaigns = [
   campaign(['滑鐵盧戰役', 'Waterloo campaign'], [[50.48,4.31],[50.73,4.65]],
-    'https://collection.nam.ac.uk/detail.php?acc=1958-11-96--6', [
+    'https://www.nam.ac.uk/explore/battle-waterloo', [
       stage('1815-06-16',50.51,4.57,'利尼：法軍擊敗普軍','Ligny: French victory over the Prussians'),
       stage('1815-06-16',50.57,4.45,'同日：四臂村交戰','Same day: fighting at Quatre Bras'),
       stage('1815-06-18',50.68,4.41,'滑鐵盧：拿破崙戰敗','Waterloo: Napoleon defeated')
